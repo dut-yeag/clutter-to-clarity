@@ -1,0 +1,336 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Intelligent Schedule Reformatter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <style>
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+        .fade-in { animation: fadeIn 0.3s ease-in-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+        
+        /* --- STABILITY FIXES --- */
+        
+        .icon-text-row { 
+            display: flex; 
+            align-items: center; 
+            gap: 0.5rem; 
+            line-height: 1; 
+        }
+
+        /* FIX 2: TABLE LAYOUT STRATEGY 
+           This forces the text to be vertically centered in a way html2canvas cannot mess up. */
+        .badge-box { 
+            display: table;             /* Acts like a table */
+            width: auto;
+            min-width: 4rem;
+            height: 22px;               /* Fixed Height */
+            border-spacing: 0;
+            border-radius: 4px; 
+            overflow: hidden;
+        }
+
+        .badge-text-content {
+            display: table-cell;        /* Acts like a cell */
+            vertical-align: middle;     /* Perfect vertical center */
+            text-align: center;         /* Perfect horizontal center */
+            font-weight: 700; 
+            font-size: 0.70rem; 
+            line-height: 1;
+            padding: 0 8px;
+            white-space: nowrap;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 font-sans text-gray-800 min-h-screen p-4">
+
+    <div class="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-3 gap-6 h-[90vh]">
+        
+        <!-- LEFT COLUMN -->
+        <div class="bg-white rounded-xl shadow-lg p-6 flex flex-col h-full">
+            <div class="flex items-center justify-between mb-6">
+                <h1 class="text-xl font-bold text-red-900 flex items-center gap-2">
+                    <i data-lucide="file-text" class="w-5 h-5 text-red-700"></i>
+                    Input Data
+                </h1>
+                <button onclick="handleReformat()" class="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors text-sm font-medium shadow-sm">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                    Reformat
+                </button>
+            </div>
+
+            <div class="bg-blue-50 border-l-4 border-blue-400 p-4 mb-4 text-xs text-blue-700 rounded-r">
+                <p class="font-bold mb-1">Instructions:</p>
+                <ul class="list-disc list-inside space-y-1">
+                    <li>Paste your schedule text below.</li>
+                    <li>Ensure columns are separated by <strong>TABS</strong> (not spaces).</li>
+                    <li>Click <strong>Reformat</strong> to generate the visual schedule.</li>
+                </ul>
+            </div>
+
+            <textarea id="input-text" class="flex-1 w-full p-4 bg-gray-50 border border-gray-300 rounded-lg font-mono text-xs leading-relaxed focus:ring-2 focus:ring-red-500 focus:border-transparent resize-none whitespace-pre outline-none" placeholder="Paste schedule text here..." spellcheck="false">CS101	INTRO TO PROGRAMMING	A1	3	M / W	08:00-09:30 / 08:00-09:30	ONLINE / R204
+MATH201	LINEAR ALGEBRA	B2	3	T / TH	10:00-11:30 / 10:00-11:30	R310 / ONLINE
+CS220	DATA STRUCTURES	A1	3	M / F	13:00-14:50 / 13:00-14:50	LAB2 / LAB2
+CS240	SOFTWARE ENGINEERING	C1	3	W	15:00-17:50	ONLINE
+CS260	MOBILE DEVELOPMENT	A2	3	T / S	15:00-16:50 / 09:00-10:50	LAB4 / ONLINE
+GE105	ETHICS IN TECHNOLOGY	D3	3	TH	13:00-14:30	R118</textarea>
+
+            <div id="error-box" class="hidden mt-4 p-3 bg-red-50 text-red-700 border border-red-200 rounded-lg flex items-center gap-2 text-xs">
+                <i data-lucide="alert-circle" class="w-4 h-4 flex-shrink-0"></i>
+                <span id="error-msg"></span>
+            </div>
+        </div>
+
+        <!-- RIGHT COLUMN -->
+        <div class="lg:col-span-2 flex flex-col h-full">
+            <div class="bg-white rounded-t-xl shadow-sm border-b border-gray-200 p-4 flex justify-between items-center sticky top-0 z-20">
+                <h2 class="text-xl font-bold text-gray-800 flex items-center gap-2">
+                    <i data-lucide="calendar" class="w-5 h-5 text-red-700"></i>
+                    Reformatted Schedule
+                </h2>
+                <button id="download-btn" onclick="handleDownload()" class="hidden text-gray-600 hover:text-red-700 hover:bg-red-50 px-3 py-1.5 rounded-lg transition-colors flex items-center gap-2 text-sm border border-gray-200">
+                    <i data-lucide="download" class="w-4 h-4"></i>
+                    Download Image
+                </button>
+            </div>
+
+            <div id="schedule-container" class="bg-white lg:rounded-b-xl shadow-lg overflow-y-auto flex-1 p-2 bg-white">
+                <div class="flex flex-col items-center justify-center h-full text-gray-400 pb-20">
+                     <i data-lucide="calendar" class="w-20 h-20 mb-4 opacity-10"></i>
+                     <p class="text-sm">Click 'Reformat' to generate schedule.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+/* Clutter to Clarity: schedule parser, ported from schedule_logic.py so it runs in the browser.
+   Input: one course per line, columns separated by tabs:
+   code, title, section, units, days (e.g. "F / T"), times ("09:00-10:50 / 07:00-09:50"), rooms ("ONLINE / F1204").
+   Output: { Monday: [events...], Tuesday: [...], ... } in Monday-to-Sunday order, each day sorted by start time. */
+(function (global) {
+  const DAY_MAP = { M: 'Monday', T: 'Tuesday', W: 'Wednesday', TH: 'Thursday', F: 'Friday', S: 'Saturday', SU: 'Sunday' };
+  const DAY_ORDER = { Monday: 1, Tuesday: 2, Wednesday: 3, Thursday: 4, Friday: 5, Saturday: 6, Sunday: 7 };
+
+  function convertTo12hr(timeStr) {
+    if (!timeStr) return '';
+    const clean = [...timeStr].filter((c) => /[0-9:]/.test(c)).join('');
+    if (!clean.includes(':')) return timeStr;
+    const [h, m] = clean.split(':');
+    let hour = parseInt(h, 10);
+    if (Number.isNaN(hour) || m === undefined) return timeStr;
+    const ampm = hour >= 12 ? 'PM' : 'AM';
+    hour = hour % 12 || 12;
+    return `${hour}:${m} ${ampm}`;
+  }
+
+  function formatTimeRange(range) {
+    if (!range) return '';
+    if (range.includes('-')) {
+      const [a, b] = range.split('-');
+      return `${convertTo12hr(a)} - ${b !== undefined ? convertTo12hr(b) : ''}`;
+    }
+    return convertTo12hr(range);
+  }
+
+  // pad "7:00" to "07:00" so start times sort correctly as text, like the original's 24h strings
+  const sortKey = (t) => { const [h = '0', m = '00'] = t.trim().split(':'); return h.padStart(2, '0') + ':' + m.padStart(2, '0'); };
+
+  function parseScheduleText(raw) {
+    const events = [];
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      // tabs, as in the original; pasted text that lost its tabs falls back to runs of 2+ spaces
+      let parts = line.split('\t');
+      if (parts.length < 5) parts = line.trim().split(/ {2,}/);
+      if (parts.length < 5) continue;
+      const [code = '', title = '', section = '', , daysRaw = '', timesRaw = '', roomsRaw = ''] = parts;
+      const days = daysRaw.split('/').map((s) => s.trim());
+      const times = timesRaw.split('/').map((s) => s.trim());
+      const rooms = roomsRaw.split('/').map((s) => s.trim());
+      days.forEach((d, i) => {
+        const day = DAY_MAP[[...d.toUpperCase()].filter((c) => /[A-Z]/.test(c)).join('')];
+        if (!day) return;
+        const range = times[i] !== undefined ? times[i] : times[0];
+        const room = rooms[i] !== undefined ? rooms[i] : rooms[0];
+        events.push({
+          courseCode: code.trim(), title: title.trim(), section: section.trim(), day,
+          timeRange: formatTimeRange(range),
+          rawStartTime: range.includes('-') ? sortKey(range.split('-')[0]) : '00:00',
+          room: room ? room.trim() : 'TBA',
+        });
+      });
+    }
+    const grouped = {};
+    for (const e of events) (grouped[e.day] = grouped[e.day] || []).push(e);
+    for (const d in grouped) grouped[d].sort((a, b) => a.rawStartTime.localeCompare(b.rawStartTime));
+    const out = {};
+    Object.keys(grouped).sort((a, b) => (DAY_ORDER[a] || 99) - (DAY_ORDER[b] || 99)).forEach((d) => { out[d] = grouped[d]; });
+    return out;
+  }
+
+  global.ClutterToClarity = { parseScheduleText, formatTimeRange, convertTo12hr };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+    </script>
+    <script>
+        lucide.createIcons();
+
+        async function handleReformat() {
+            const text = document.getElementById('input-text').value;
+            const errorBox = document.getElementById('error-box');
+            errorBox.classList.add('hidden');
+
+            try {
+                // static version: the parser runs in the browser, so no server is needed
+                const data = window.ClutterToClarity.parseScheduleText(text);
+                
+                if (Object.keys(data).length === 0) {
+                    throw new Error("Could not parse schedule. Check tabs/format.");
+                }
+
+                renderSchedule(data);
+                document.getElementById('download-btn').classList.remove('hidden');
+
+            } catch (err) {
+                document.getElementById('error-msg').textContent = err.message;
+                errorBox.classList.remove('hidden');
+            }
+        }
+
+        function renderSchedule(data) {
+            const container = document.getElementById('schedule-container');
+            container.innerHTML = '<div class="space-y-6 p-4" id="capture-target"></div>';
+            const wrapper = container.firstChild;
+
+            const dayOrderMap = {
+                'Monday': 1, 'Tuesday': 2, 'Wednesday': 3, 'Thursday': 4,
+                'Friday': 5, 'Saturday': 6, 'Sunday': 7
+            };
+
+            const sortedDays = Object.keys(data).sort((a, b) => {
+                const orderA = dayOrderMap[a] || 99;
+                const orderB = dayOrderMap[b] || 99;
+                return orderA - orderB;
+            });
+
+            sortedDays.forEach(day => {
+                const events = data[day];
+                const card = document.createElement('div');
+                card.className = 'rounded-xl overflow-hidden shadow-md border border-gray-200 bg-white fade-in mb-6';
+                
+                card.innerHTML = `
+                    <div class="bg-[#8B2E2E] text-white py-2 px-6 text-center font-bold text-lg tracking-wide shadow-sm">
+                        ${day}
+                    </div>
+                    <div class="divide-y divide-gray-100 event-list"></div>
+                `;
+
+                const list = card.querySelector('.event-list');
+                events.forEach(event => {
+                    const isOnline = event.room.includes('ONLINE');
+                    const badgeColor = isOnline ? 'bg-blue-100 text-blue-700' : 'bg-orange-100 text-orange-800';
+                    
+                    const eventRow = document.createElement('div');
+                    
+                    // Use Flexbox Row for main layout
+                    eventRow.className = 'flex flex-row items-center gap-4 p-4 hover:bg-red-50 transition-colors group';
+                    
+                    eventRow.innerHTML = `
+                        <!-- LEFT COLUMN: Fixed Width -->
+                        <div class="w-40 flex-shrink-0 flex flex-col gap-2">
+                            <div class="icon-text-row">
+                                <!-- TABLE BADGE STRUCTURE -->
+                                <div class="badge-box ${badgeColor}">
+                                    <div class="badge-text-content">${event.room}</div>
+                                </div>
+                            </div>
+                            <div class="icon-text-row text-gray-500 text-xs font-medium">
+                                <i data-lucide="clock" class="w-3 h-3"></i>
+                                <span>${event.timeRange}</span>
+                            </div>
+                        </div>
+                        
+                        <!-- RIGHT COLUMN -->
+                        <div class="flex-1">
+                            <h3 class="text-base font-bold text-gray-800 leading-tight group-hover:text-[#8B2E2E] transition-colors">
+                                ${event.title}
+                            </h3>
+                            <div class="flex flex-wrap items-center gap-2 mt-1">
+                                <div class="badge-box text-indigo-600 bg-indigo-50 border border-indigo-100">
+                                    <div class="badge-text-content">${event.courseCode}</div>
+                                </div>
+                                <span class="text-gray-300 text-xs">•</span>
+                                <div class="badge-box text-teal-600 bg-teal-50 border border-teal-100">
+                                    <div class="badge-text-content">${event.section}</div>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    list.appendChild(eventRow);
+                });
+                wrapper.appendChild(card);
+            });
+            lucide.createIcons();
+        }
+
+        function handleDownload() {
+            const target = document.getElementById('capture-target');
+            if (!target) return;
+
+            html2canvas(target, {
+                scale: 5, // Increase scale to 5 for massive mobile clarity
+                backgroundColor: '#ffffff',
+                useCORS: true,
+                windowWidth: 1200, 
+                
+                onclone: (clonedDoc) => {
+                    const clonedTarget = clonedDoc.getElementById('capture-target');
+                    
+                    const animatedElements = clonedTarget.querySelectorAll('.fade-in');
+                    animatedElements.forEach(el => el.classList.remove('fade-in'));
+
+                    clonedTarget.style.width = "1000px"; 
+                    clonedTarget.style.padding = "40px";
+                    clonedTarget.style.height = "auto";
+
+                    // --- MOBILE READABILITY BOOST ---
+                    // Increase font sizes specifically for the download image
+                    
+                    // 1. Boost Course Title
+                    const titles = clonedTarget.querySelectorAll('h3');
+                    titles.forEach(t => t.style.fontSize = '1.25rem'); 
+
+                    // 2. Boost Time Text
+                    const timeText = clonedTarget.querySelectorAll('.text-gray-500');
+                    timeText.forEach(t => t.style.fontSize = '0.9rem'); 
+
+                    // 3. Boost Badges
+                    const badgeText = clonedTarget.querySelectorAll('.badge-text-content');
+                    badgeText.forEach(b => b.style.fontSize = '0.85rem'); 
+                    
+                    // 4. Resize Badge Boxes to fit larger text
+                    const badgeBoxes = clonedTarget.querySelectorAll('.badge-box');
+                    badgeBoxes.forEach(box => {
+                        box.style.height = '28px'; // Increase height
+                        box.style.minWidth = '5rem'; // Increase width
+                    });
+                }
+            }).then(canvas => {
+                const link = document.createElement('a');
+                link.download = 'my-schedule-mobile.png';
+                link.href = canvas.toDataURL('image/png', 1.0);
+                link.click();
+            });
+        }
+    </script>
+</body>
+</html>
